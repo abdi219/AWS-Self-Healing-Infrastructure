@@ -1,0 +1,29 @@
+# Presentation slides & assets (excluded from repository)
+presentation/
+
+# Local environment & live AWS deployment state
+.env
+aws_resources.json
+
+# AWS credentials, keys, and exported access key CSVs
+*.pem
+*.key
+*.csv
+.aws/
+*credentials*
+
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Editor & OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

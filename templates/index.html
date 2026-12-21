@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SelfHealingCCP — AWS Infrastructure Observability</title>
+
+  <!-- Typography: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+
+  <!-- Core Visualization, Motion & Icon Libraries -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <!-- Compact Top Navigation & Live Polling Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <span class="brand-mark">
+          <i data-lucide="activity" class="icon-sm"></i>
+        </span>
+        <span class="brand-title">SelfHealingCCP</span>
+        <span class="divider">/</span>
+        <span class="brand-sub">Autonomous Health Console</span>
+        <span class="meta-chip mono" id="top-region">us-east-1</span>
+        <span class="meta-chip mono" id="top-instance-id">i-loading</span>
+      </div>
+
+      <div class="poll-group">
+        <div class="poll-status" id="poll-indicator">
+          <span class="poll-dot" id="poll-dot"></span>
+          <span class="poll-label">Live · 5s</span>
+        </div>
+        <span class="mono muted-xs" id="last-updated">--:--:-- UTC</span>
+        <button class="btn-icon" id="btn-manual-refresh" title="Refresh telemetry now">
+          <i data-lucide="refresh-cw" class="icon-xs"></i>
+        </button>
+      </div>
+    </div>
+    <div class="poll-progress-track">
+      <div class="poll-progress-bar" id="poll-progress-bar"></div>
+    </div>
+  </header>
+
+  <!-- Main Bento Dashboard Grid -->
+  <main class="container">
+    <!-- Toast / Inline Feedback Banner -->
+    <div class="banner hidden" id="feedback-banner" role="status" aria-live="polite">
+      <div class="banner-left">
+        <i data-lucide="info" class="icon-sm" id="feedback-icon"></i>
+        <span id="feedback-text"></span>
+      </div>
+      <button class="btn-ghost-xs" id="btn-dismiss-banner" aria-label="Dismiss">
+        <i data-lucide="x" class="icon-xs"></i>
+      </button>
+    </div>
+
+    <!-- Top KPI Strip (4 Bento Cards) -->
+    <section class="kpi-grid">
+      <!-- KPI 1: Overall System Status -->
+      <article class="card kpi-card reveal-card" id="card-overall-status">
+        <div class="card-head">
+          <span class="card-label">Overall System Status</span>
+          <i data-lucide="shield-check" class="icon-sm muted-icon"></i>
+        </div>
+        <div class="kpi-main">
+          <span class="status-pill status-healthy" id="overall-status-pill">
+            <span class="status-dot"></span>
+            <span id="overall-status-text">Initializing</span>
+          </span>
+        </div>
+        <p class="kpi-foot" id="overall-status-summary">Connecting to AWS telemetry...</p>
+      </article>
+
+      <!-- KPI 2: EC2 State & Instance ID -->
+      <article class="card kpi-card reveal-card" id="card-ec2-state">
+        <div class="card-head">
+          <span class="card-label">EC2 Compute Node</span>
+          <i data-lucide="server" class="icon-sm muted-icon"></i>
+        </div>
+        <div class="kpi-main kpi-row">
+          <span class="kpi-value mono" id="ec2-state-text">--</span>
+          <span class="inline-tag mono" id="ec2-type-text">t3.micro</span>
+        </div>
+        <p class="kpi-foot mono">
+          <span id="ec2-id-text">--</span>
+          <span class="sep">·</span>
+          <span id="ec2-ip-text">--</span>
+        </p>
+      </article>
+
+      <!-- KPI 3: HTTP /health Probe & Latency -->
+      <article class="card kpi-card reveal-card" id="card-health-probe">
+        <div class="card-head">
+          <span class="card-label">HTTP /health Endpoint</span>
+          <i data-lucide="heart-pulse" class="icon-sm muted-icon"></i>
+        </div>
+        <div class="kpi-main kpi-row">
+          <span class="kpi-value mono" id="health-status-text">--</span>
+          <span class="kpi-metric mono">
+            <span id="health-latency-num">0</span><span class="unit">ms</span>
+          </span>
+        </div>
+        <p class="kpi-foot mono" id="health-url-text">http://--/health</p>
+      </article>
+
+      <!-- KPI 4: Active CloudWatch Alarms -->
+      <article class="card kpi-card reveal-card" id="card-alarms">
+        <div class="card-head">
+          <span class="card-label">CloudWatch Alarms</span>
+          <i data-lucide="bell-ring" class="icon-sm muted-icon"></i>
+        </div>
+        <div class="kpi-main kpi-row">
+          <span class="kpi-value mono" id="alarms-active-count">0 / 2</span>
+          <span class="muted-xs">Active</span>
+        </div>
+        <div class="alarm-mini-list mono" id="alarm-mini-list">
+          <span class="alarm-chip" id="chip-alarm-warning">WARN: --</span>
+          <span class="alarm-chip" id="chip-alarm-critical">CRIT: --</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Main Telemetry Row (65% Chart / 35% Dependency Map) -->
+    <section class="main-grid">
+      <!-- Left: Apache ECharts CPU Utilization Chart -->
+      <article class="card panel-card reveal-card">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">CPU Utilization Telemetry</h2>
+            <p class="panel-sub mono">AWS/EC2 · 5-min Basic Monitoring · Last 60m</p>
+          </div>
+          <div class="chart-readout">
+            <div class="readout-item">
+              <span class="readout-label">Current</span>
+              <span class="readout-val mono">
+                <span id="cpu-current-num">0.0</span><span class="unit">%</span>
+              </span>
+            </div>
+            <div class="readout-item">
+              <span class="readout-label">Peak</span>
+              <span class="readout-val mono">
+                <span id="cpu-peak-num">0.0</span><span class="unit">%</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="chart-legend-strip mono">
+          <span class="legend-entry">
+            <span class="legend-swatch swatch-emerald"></span>CPU Average
+          </span>
+          <span class="legend-entry">
+            <span class="legend-dash swatch-amber"></span>Warning 75%
+          </span>
+          <span class="legend-entry">
+            <span class="legend-dash swatch-crimson"></span>Critical 90%
+          </span>
+        </div>
+
+        <div class="chart-container" id="cpu-chart"></div>
+      </article>
+
+      <!-- Right: Animated SVG Failure Dependency Map -->
+      <article class="card panel-card reveal-card">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Failure Dependency Map</h2>
+            <p class="panel-sub">Blast-radius topology from EC2 root node</p>
+          </div>
+          <span class="meta-chip mono" id="dep-overall-chip">NOMINAL</span>
+        </div>
+
+        <div class="dep-map-wrap">
+          <svg
+            id="dependency-svg"
+            class="dep-svg"
+            viewBox="0 0 420 310"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-label="Infrastructure Failure Dependency Map"
+          >
+            <!-- Animated Flow Paths (Root EC2 -> 3 Hosted Components) -->
+            <path
+              id="edge-http"
+              class="dep-edge edge-healthy"
+              d="M 142 155 C 185 155, 190 56, 234 56"
+            />
+            <path
+              id="edge-api"
+              class="dep-edge edge-healthy"
+              d="M 142 155 L 234 155"
+            />
+            <path
+              id="edge-storage"
+              class="dep-edge edge-healthy"
+              d="M 142 155 C 185 155, 190 254, 234 254"
+            />
+
+            <!-- Root Node: EC2 Compute Instance -->
+            <g class="dep-node" id="node-ec2">
+              <rect x="12" y="108" width="130" height="94" rx="6" class="node-box" />
+              <rect x="12" y="108" width="3" height="94" rx="1.5" class="node-accent" id="accent-ec2" />
+              <circle cx="28" cy="126" r="4" class="node-dot" id="dot-ec2" />
+              <text x="38" y="130" class="node-kicker">ROOT NODE</text>
+              <text x="24" y="152" class="node-title">EC2 Instance</text>
+              <text x="24" y="170" class="node-detail mono" id="svg-ec2-detail">--</text>
+              <text x="24" y="190" class="node-status mono" id="svg-ec2-status">Healthy</text>
+            </g>
+
+            <!-- Child Node 1: HTTP Health Service -->
+            <g class="dep-node" id="node-http_health">
+              <rect x="234" y="18" width="174" height="76" rx="6" class="node-box" />
+              <rect x="234" y="18" width="3" height="76" rx="1.5" class="node-accent" id="accent-http_health" />
+              <circle cx="250" cy="36" r="4" class="node-dot" id="dot-http_health" />
+              <text x="260" y="40" class="node-title-sm">HTTP Health Service</text>
+              <text x="246" y="60" class="node-detail mono" id="svg-http-detail">Port 80 · --</text>
+              <text x="246" y="80" class="node-status mono" id="svg-http-status">Healthy</text>
+            </g>
+
+            <!-- Child Node 2: Application API -->
+            <g class="dep-node" id="node-app_api">
+              <rect x="234" y="117" width="174" height="76" rx="6" class="node-box" />
+              <rect x="234" y="117" width="3" height="76" rx="1.5" class="node-accent" id="accent-app_api" />
+              <circle cx="250" cy="135" r="4" class="node-dot" id="dot-app_api" />
+              <text x="260" y="139" class="node-title-sm">Application API</text>
+              <text x="246" y="159" class="node-detail mono" id="svg-api-detail">Nominal</text>
+              <text x="246" y="179" class="node-status mono" id="svg-api-status">Healthy</text>
+            </g>
+
+            <!-- Child Node 3: Local Storage / Logs -->
+            <g class="dep-node" id="node-local_storage">
+              <rect x="234" y="216" width="174" height="76" rx="6" class="node-box" />
+              <rect x="234" y="216" width="3" height="76" rx="1.5" class="node-accent" id="accent-local_storage" />
+              <circle cx="250" cy="234" r="4" class="node-dot" id="dot-local_storage" />
+              <text x="260" y="238" class="node-title-sm">Local Storage / Logs</text>
+              <text x="246" y="258" class="node-detail mono" id="svg-storage-detail">EBS gp3 8 GB</text>
+              <text x="246" y="278" class="node-status mono" id="svg-storage-status">Healthy</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="dep-footer mono">
+          <span>Lambda: <strong id="meta-lambda-name">ec2-self-healer</strong></span>
+          <span>SNS: <strong id="meta-sns-topic">SelfHealingAlerts</strong></span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Bottom Row (65% Incident History / 35% Chaos Control) -->
+    <section class="bottom-grid">
+      <!-- Left: Chronological Incident & Recovery Log -->
+      <article class="card panel-card reveal-card">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Incident &amp; Recovery History</h2>
+            <p class="panel-sub">Live CloudWatch Lambda logs merged with simulation audit trail</p>
+          </div>
+          <div class="filter-tabs" role="tablist" aria-label="Filter incident logs">
+            <button class="filter-tab active" data-filter="ALL">All</button>
+            <button class="filter-tab" data-filter="RECOVERY">Recovery</button>
+            <button class="filter-tab" data-filter="SIMULATION">Simulation</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="log-table">
+            <thead>
+              <tr>
+                <th>Timestamp (UTC)</th>
+                <th>Event</th>
+                <th>Source</th>
+                <th>Action Taken</th>
+                <th class="col-right">Duration</th>
+              </tr>
+            </thead>
+            <tbody id="incident-log-body">
+              <tr>
+                <td colspan="5" class="empty-cell">Loading incident telemetry...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <!-- Right: Chaos / Failure Simulation Control Card -->
+      <article class="card panel-card reveal-card">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Failure Simulation Controls</h2>
+            <p class="panel-sub">Confirmation-gated triggers for live presentation demos</p>
+          </div>
+          <i data-lucide="zap" class="icon-sm muted-icon"></i>
+        </div>
+
+        <div class="sim-stack">
+          <!-- Mode 1: Fast Live Demo (Critical Failure) -->
+          <div class="sim-option">
+            <div class="sim-option-head">
+              <span class="sim-title">Fast Live Demo — Critical Outage</span>
+              <span class="badge badge-crimson mono">AUTO-HEAL</span>
+            </div>
+            <p class="sim-desc">
+              Stops the EC2 instance and transitions <code>SelfHealing-Critical-Failure</code>
+              to <code>ALARM</code>, firing the real CloudWatch → SNS → Lambda → EC2 auto-start
+              loop immediately.
+            </p>
+            <button class="btn-primary" id="btn-sim-critical">
+              <i data-lucide="flame" class="icon-xs"></i>
+              <span>Trigger Critical Failure Demo</span>
+            </button>
+          </div>
+
+          <!-- Mode 2: Predictive Warning Test -->
+          <div class="sim-option">
+            <div class="sim-option-head">
+              <span class="sim-title">Predictive Warning Test</span>
+              <span class="badge badge-amber mono">SNS ONLY</span>
+            </div>
+            <p class="sim-desc">
+              Sets <code>SelfHealing-Warning-HighCPU</code> to <code>ALARM</code> to demonstrate
+              early-warning SNS email delivery without restarting or stopping the server.
+            </p>
+            <button class="btn-secondary" id="btn-sim-warning">
+              <i data-lucide="alert-triangle" class="icon-xs"></i>
+              <span>Trigger Predictive Warning</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="sim-footnote mono">
+          <i data-lucide="mail" class="icon-xs"></i>
+          <span>Alerts routed to <strong id="meta-sns-email">--</strong></span>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title-row">
+          <i data-lucide="alert-octagon" class="icon-sm" id="modal-icon"></i>
+          <h3 id="modal-title">Confirm Failure Simulation</h3>
+        </div>
+        <button class="btn-ghost-xs" id="btn-modal-close" aria-label="Close modal">
+          <i data-lucide="x" class="icon-xs"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="modal-description"></p>
+        <div class="modal-details mono" id="modal-details"></div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="btn-modal-cancel">Cancel</button>
+        <button class="btn-primary" id="btn-modal-confirm">Confirm &amp; Execute</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
